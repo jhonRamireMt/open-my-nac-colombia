@@ -1,274 +1,289 @@
 # open-my-nac
 
-**All you need is a 10€ ESP32-S3 to jailbreak your NAC.**
+**Solo necesitas una placa ESP32-S3 de 10€ para liberar tu NAC.**
 
-<img src="assets/ESP32.gif" alt="The ESP32-S3 board plugged into the car USB port" width="480">
+<img src="assets/ESP32.gif" alt="Placa ESP32-S3 conectada al puerto USB del coche" width="480">
 
-The **NAC** (*Navigation Audio Connectée*) is the infotainment head unit
-built into many Peugeot / Citroën / DS / Fiat vehicles: navigation, wired
-CarPlay/Android Auto, Wi-Fi hotspot and connected services, all running a locked
-down Linux (i.MX6) box. That box still runs the vendor BSP Linux 3.10 it was
-born with around 2014 - builds never refreshed since the first NAC (Wave 1)
-units in 2015, spanning at least two kernel series (3.10.53-rt56 and 3.10.17-rt12,
-see [How the exploit works](#how-the-exploit-works)). The upstream usb-serial
-fix that closed this bug in 2014 (d979e9f9ecab) never reached any of them, so
-the bug below is still alive everywhere. This project turns a
-cheap ESP32-S3 into a USB gadget that exploits it, gets **root**, installs an SSH
-server, and gives you a browser terminal into your own car head unit. No soldering, no Raspberry Pi, no command line needed
-for the happy path, but read **[Read this first](#%EF%B8%8F-read-this-first-responsibility--security)**
-before plugging anything in.
+El **NAC** (*Navigation Audio Connectée*) es la unidad de infoentretenimiento
+integrada en muchos vehículos Peugeot / Citroën / DS / Fiat: navegación, CarPlay/Android Auto
+cableado, punto de acceso Wi-Fi y servicios conectados, todo ejecutándose en un bloqueado
+Linux (i.MX6). Esa unidad sigue ejecutando el BSP Linux 3.10 de cuando nació
+alrededor de 2014 - compilaciones nunca actualizadas desde las primeras unidades NAC (Wave 1)
+en 2015, abarcando al menos dos series de kernel (3.10.53-rt56 y 3.10.17-rt12,
+véase [Cómo funciona el exploit](#cómo-funciona-el-exploit)). La corrección de usb-serial de upstream
+que cerró este fallo en 2014 (d979e9f9ecab) nunca llegó a ninguno de ellos, así que
+el fallo sigue vivo en todas partes. Este proyecto convierte un
+barato ESP32-S3 en un dispositivo USB que lo explota, obtiene **acceso root**, instala un
+servidor SSH y te da una terminal de navegador en tu propia unidad de cabecera del coche. Sin soldadura, 
+sin Raspberry Pi, sin línea de comandos para el caso feliz, pero lee 
+**[Lee esto primero](#-lee-esto-primero-responsabilidad--seguridad)**
+antes de conectar nada.
 
 ---
 
-## What you need
+## Qué necesitas
 
-| item | notes |
+| elemento | notas |
 |---|---|
-| an **ESP32-S3** dev board with **16 MB flash**, ~8-15 € | must be **S3** (not a plain ESP32, not C3/C6). Recommended: **DevKitC-1 N16R8** or any NodeMCU/AlienWire S3 with 16 MB - the `prebuilt/` images are partitioned for it (two ~7.9 MB OTA slots reaching 15.5 MB). Smaller-flash boards can work but need a source build with an adjusted `partitions.csv`. |
-| a **USB data cable** | micro-USB or USB-C per the board. A charge-only cable is the #1 cause of "it doesn't work". |
-| a PC (Windows/Mac/Linux) | to flash the board, once, ever. |
+| una placa de desarrollo **ESP32-S3** con **flash de 16 MB**, ~8-15 € | debe ser **S3** (no un ESP32 simple, no C3/C6). Recomendado: **DevKitC-1 N16R8** o cualquier NodeMCU/AlienWire S3 con 16 MB - las imágenes `prebuilt/` están particionadas para ello (dos espacios OTA de ~7.9 MB llegando a 15.5 MB). Las placas con menos flash pueden funcionar pero necesitan una compilación desde fuente con un `partitions.csv` ajustado. |
+| un **cable de datos USB** | micro-USB o USB-C según la placa. Un cable solo de carga es la causa #1 de "no funciona". |
+| una PC (Windows/Mac/Linux) | para flashear la placa, una sola vez, siempre. |
 
-Later firmware updates go over Wi-Fi (OTA). No cable again.
+Las futuras actualizaciones de firmware se realizan por Wi-Fi (OTA). Sin cable nunca más.
 
-## Step 1 - Install Python (2 minutes)
+---
 
-1. Go to **https://www.python.org/downloads/** and click *Download Python*.
-2. Run the installer. On the FIRST screen tick ✅ **"Add python.exe to PATH"**,
-   then *Install Now*.
-3. Verify: press the Windows key, type `cmd`, Enter, then:
+## Paso 1 - Instala Python (2 minutos)
+
+1. Ve a **https://www.python.org/downloads/** y haz clic en *Download Python*.
+2. Ejecuta el instalador. En la PRIMERA pantalla marca ✅ **"Add python.exe to PATH"**,
+   luego *Install Now*.
+3. Verifica: presiona la tecla Windows, escribe `cmd`, Enter, luego:
 
        python --version
 
-   You should see `Python 3.x.y`. If not, re-run the installer and tick that box.
+   Deberías ver `Python 3.x.y`. Si no, vuelve a ejecutar el instalador y marca esa casilla.
 
-## Step 2 - Install the flasher (30 seconds)
+## Paso 2 - Instala el flasher (30 segundos)
 
     python -m pip install esptool
 
-## Step 3 - Find your COM port
+## Paso 3 - Encuentra tu puerto COM
 
-Plug the board in, then right-click Start, open **Device Manager**, expand
-**Ports (COM & LTP)** and find e.g. *Silicon Labs CP210x (COM5)* or
-*USB-JTAG/Serial (COM3)*. We call it `COM5` below. Nothing listed? Try another
-cable (data!), then a driver search for "CP210x" or "CH340".
+Conecta la placa, luego haz clic derecho en Inicio, abre **Administrador de dispositivos**, 
+expande **Puertos (COM y LTP)** y busca por ejemplo *Silicon Labs CP210x (COM5)* o
+*USB-JTAG/Serial (COM3)*. Lo llamaremos `COM5` abajo. ¿Nada listado? Intenta otro 
+cable (¡de datos!), luego busca un controlador para "CP210x" o "CH340".
 
-## Step 4 - Download mode (only if needed)
+## Paso 4 - Modo de descarga (solo si es necesario)
 
-Many S3 boards skip this, so try Step 5 first. If esptool says "Connecting…"
-and fails: **hold BOOT, tap RESET, release BOOT**. That is it.
+Muchas placas S3 lo saltan, así que intenta el Paso 5 primero. Si esptool dice "Connecting…"
+y falla: **mantén presionado BOOT, presiona RESET, suelta BOOT**. Eso es todo.
 
-## Step 5 - Flash (one copy-paste)
+## Paso 5 - Flashea (un solo copy-paste)
 
-Unzip / clone `open-my-nac`, cd into it, then:
+Descomprime / clona `open-my-nac`, entra en el directorio, luego:
 
-    python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default_reset --after watchdog_reset write_flash 0x0 prebuilt/bootloader.bin 0x8000 prebuilt/partition-table.bin 0xf000 prebuilt/ota_data_initial.bin 0x20000 prebuilt/open-my-nac.bin
+    python -m esptool --chip esp32s3 -p COM3 -b 460800 --before default_reset --after watchdog_reset write_flash 0x0 prebuilt/bootloader.bin 0x8000 prebuilt/partition-table.bin 0xf000 prebuilt/ota_data_initial.bin 0x20000 prebuilt/open-my-nac.bin
 
-Success = four `Hash of data verified.` lines and a reboot.
-(`--after watchdog_reset` matters on boards flashed over native USB: the classic
-RTS reset is a no-op there, so the board would stay in its ROM.)
+Éxito = cuatro líneas `Hash of data verified.` y un reinicio.
+(`--after watchdog_reset` importa en placas flasheadas sobre USB nativo: el reinicio RTS clásico
+es una no-op allí, así que la placa se quedaría en su ROM.)
 
-## Step 6 - Jailbreak the NAC
+## Paso 6 - Libera el NAC
 
-1. Plug the flashed ESP32-S3 into a **USB port of the car** (it powers from it;
-   after ~10 s the Wi-Fi network appears).
-2. On the head unit's own Internet/Wi-Fi settings, join this network once:
-   **`OPEN-MY-NAC`**, password **`openmynac`**.
-3. That is all. The board detects the NAC joining (MAC/OUI match) and runs the
-   whole install by itself: fire, upload, sshd setup, restart. The status LED
-   tells the story (orange blink = installing, solid green = done), and
-   **http://192.168.4.1** on any device of that network shows live progress and
-   then a real terminal into your car module (black screen, green text, root).
-   The default card works on Wave 2, Wave 3 and Wave 4 without configuration
-   (it serves 3.10.17 first - inert on 3.10.53 units - then retries 3.10.53
-   on the same contact); AIO Wave 2 and Wave 1 ship dedicated presets with
-   their helper addresses. After install the status page also shows the NAC's
-   kernel version.
+1. Conecta el ESP32-S3 flasheado en un **puerto USB del coche** (se alimenta de él;
+   después de ~10 s aparece la red Wi-Fi).
+2. En la configuración de Internet/Wi-Fi de el carro selecciona la red OPEN-MY-NAC y te conectas, asi:
+   Red **`OPEN-MY-NAC`**, contraseña **`openmynac`**.
+3. Eso es todo. La placa detecta que el NAC se ha unido y ejecuta
+   toda la instalación por sí sola: fuego, carga, configuración sshd, reinicio. 
+   
+   El LED de estado cuenta la historia, (parpadeo naranja = instalando, verde sólido = hecho).
 
-Future updates: **⬆ UPDATE FW** on the same page. No cable, ever again.
+   Para conocer el progreso de la instalacion desde un PC, debes conectar un dispositivo
+   (computador) al wifi del Nac Red **`OPEN-MY-NAC`**, contraseña **`openmynac`**.
+   una vez ya conectado al wifi, abres un navegador y te diriges a la siguiente direccion ip
+   **http://192.168.4.1** ademas desde cualquier dispositivoconectado a esta red es posible
+   ver el progreso en vivo, al final de la instalacion vas ver una pantalla tipo terminal de comandos:
+   - (pantalla negra, texto verde, root).
+
+   La tarjeta programada funciona en Wave 2, Wave 3 y Wave 4 sin configuración
+   (sirve 3.10.17 primero - inerte en unidades 3.10.53 - luego reintenta 3.10.53
+   en el mismo contacto); AIO Wave 2 y Wave 1 vienen con preajustes dedicados con
+   sus direcciones de asistente. Después de instalar, la página de estado también muestra
+   la versión del kernel del NAC.
+
+Futuras actualizaciones: **⬆ UPDATE FW** en la misma página. Sin cable, nunca más.
 
 ---
 
-## How the exploit works
+## Cómo funciona el exploit - Esto es algo mas tecnico
 
-The NAC exposes a USB host port. The ESP32-S3 enumerates there as a fake PL2303
-serial adapter (`067b:2303`) whose **configuration descriptor** is crafted: it
-declares more endpoints than the driver can track. When the vendor `usbserial`
-driver probes the device, its per-type endpoint-pointer arrays overflow on the
-stack just far enough to overwrite saved registers - the last written slot lands
-on the saved **LR**, so when probe returns, execution jumps into a small block of
-ARM code embedded in that same descriptor. The block calls `call_usermodehelper`
-and root runs the payload: firewall opened and a shell listener on port **31337**.
-The card then streams the SSH kit to that shell over Wi-Fi.
+El NAC expone un puerto USB host. El ESP32-S3 se enumera allí como un adaptador serie
+PL2303 falso (`067b:2303`) cuyo **descriptor de configuración** está diseñado: declara
+más puntos finales de los que el controlador puede rastrear. Cuando el controlador `usbserial`
+del proveedor prueba el dispositivo, sus arrays de punteros de puntos finales por tipo se desbordan
+en la pila lo suficiente para sobrescribir registros guardados - la última ranura escrita
+aterriza en el **LR** guardado, así que cuando probe retorna, la ejecución salta a un pequeño bloque de
+código ARM incrustado en ese mismo descriptor. El bloque llama a `call_usermodehelper`
+y root ejecuta el payload: firewall abierto y un escucha de shell en el puerto **31337**.
+La tarjeta luego transmite el kit SSH a ese shell sobre Wi-Fi.
 
-The driver's stack frame differs slightly per kernel build, so there are two
-effective geometries ("combos"). The card serves 3.10.17 first on every
-contact: Wave 2 units fire at once, and on the 3.10.53 units that blob is
-inert, so the install retries 3.10.53 seconds later on the same contact - one
-card covers both families automatically:
+El marco de pila del controlador difiere ligeramente por compilación de kernel, así que hay dos
+geometrías efectivas ("combos"). La tarjeta sirve 3.10.17 primero en cada
+contacto: las unidades Wave 2 se activan de inmediato, y en las unidades 3.10.53
+ese blob es inerte, así que la instalación reintenta 3.10.53 segundos después en el mismo
+contacto - una tarjeta cubre ambas familias automáticamente:
 
-| NAC generation | kernel (`uname -r`) | overflowing table | saved LR at | endpoints streamed (`eps`) | call_usermodehelper |
+| Generación NAC | kernel (`uname -r`) | tabla que desborda | LR guardado en | puntos finales transmitidos (`eps`) | call_usermodehelper |
 |---|---|---|---|---|---|
-| NAC Wave 3, NAC Wave 4 | `3.10.53-rt56…` | bulk-IN @ sp+104 | slot 25 | 26 × bulk-IN | `0x8003e7c0` |
-| NAC AIO Wave 2 | `3.10.53-rt56…` | bulk-IN @ sp+104 | slot 25 | 26 × bulk-IN | `0x4003e7a0` |
-| NAC Wave 2, NAC AIO Wave 1 | `3.10.17-rt12…` | interrupt-IN @ sp+136 | slot 17 | 18 × int-IN | `0x40037f64` |
-| NAC Wave 1 | `3.10.17-rt12… (ps-111011)` | interrupt-IN @ sp+148 | slot 18 | 19 × int-IN | `0x40041114` |
+| NAC Wave 3, NAC Wave 4 | `3.10.53-rt56…` | bulk-IN @ sp+104 | ranura 25 | 26 × bulk-IN | `0x8003e7c0` |
+| NAC AIO Wave 2 | `3.10.53-rt56…` | bulk-IN @ sp+104 | ranura 25 | 26 × bulk-IN | `0x4003e7a0` |
+| NAC Wave 2, NAC AIO Wave 1 | `3.10.17-rt12…` | interrupt-IN @ sp+136 | ranura 17 | 18 × int-IN | `0x40037f64` |
+| NAC Wave 1 | `3.10.17-rt12… (ps-111011)` | interrupt-IN @ sp+148 | ranura 18 | 19 × int-IN | `0x40041114` |
 
-The last column is the `call_usermodehelper` address each unit needs - it depends on
-the kernel build (load base + symbol offset), which is why the AIO Wave 2 (loads at
-0x40008000) differs from the other 3.10.53 units. The firmware defaults are
-`0x40037f64` for the 3.10.17 combo (the Wave 2 kernel) and `0x8003e7c0` for the
-3.10.53 combo (Wave 3/4); other builds need their measured value.
+La última columna es la dirección de `call_usermodehelper` que cada unidad necesita - depende de
+la compilación del kernel (base de carga + offset de símbolo), por eso el AIO Wave 2 (carga en
+0x40008000) difiere de las otras unidades 3.10.53. Los valores predeterminados del firmware son
+`0x40037f64` para el combo 3.10.17 (el kernel Wave 2) y `0x8003e7c0` para el
+combo 3.10.53 (Wave 3/4); otras compilaciones necesitan su valor medido.
 
-Wave 2, Wave 3 and Wave 4 are automatic with the default card: the two baked-in
-defaults cover them and the fixed 3.10.17-first cycle needs no setting. AIO Wave 2
-and Wave 1 differ only by a constant - flash their preset (`open-my-nac-aio2.bin`,
-`open-my-nac-wave1.bin`), or set the constants once on any card with `family`,
-`helper` and `eps`. The NAC AIO Wave 1 shares the NAC Wave 2 geometry and helper.
+Wave 2, Wave 3 y Wave 4 son automáticos con la tarjeta predeterminada: los dos valores predeterminados
+integrados las cubren y el ciclo 3.10.17 fijo primero no necesita configuración. AIO Wave 2
+y Wave 1 difieren solo en una constante - flashea su preajuste (`open-my-nac-aio2.bin`,
+`open-my-nac-wave1.bin`), o establece las constantes una vez en cualquier tarjeta con `family`,
+`helper` y `eps`. El NAC AIO Wave 1 comparte la geometría y el asistente del NAC Wave 2.
 
-The NAC Wave 1 geometry is derived, not yet field-tested; the
-`open-my-nac-wave1.bin` preset ships it (int-IN/19, helper `0x40041114`).
+La geometría NAC Wave 1 es derivada, aún no probada en el campo; el
+preajuste `open-my-nac-wave1.bin` la envía (int-IN/19, helper `0x40041114`).
 
-The card serves 3_10_17 first: int-IN/18 is inert on 3.10.53 units, so the
-cycle retries 3_10_53 on the same contact. Serving 3_10_53 first
-(`family 3_10_53`) is the dangerous direction: on a Wave 2 unit it can wedge
-the NAC's USB until the NAC is rebooted.
+La tarjeta sirve 3_10_17 primero: int-IN/18 es inerte en unidades 3.10.53, así que el
+ciclo reintenta 3_10_53 en el mismo contacto. Servir 3_10_53 primero
+(`family 3_10_53`) es la dirección peligrosa: en una unidad Wave 2 puede atascar
+el USB del NAC hasta que se reinicie el NAC.
 
-One operational quirk: the overflow wedges the host's hub thread afterwards, so
-there is **one exploit shot per NAC boot**. If you want to fire the exploit again
-you must power cycle the NAC (with the card plugged in): each boot gives one shot.
-
----
-
-## After install: how to reach your NAC
-
-Once SSH is installed you have two doors into the box, and you can use both at
-the same time:
-
-- **The web interface**: stay connected to the ESP32's Wi-Fi and open
-  **http://192.168.4.1** - terminal in the browser, root, nothing to install.
-- **Real SSH**: connect your PC to the ESP32's Wi-Fi as well and run
-  `ssh root@<the IP the NAC got>` (the board's status page shows it); or skip
-  the ESP32 entirely by joining the NAC to **your own Wi-Fi** (your home or
-  router access point) from the head unit settings - it then sits on your local
-  network and anything on that network can reach it.
-
-One caveat: the NAC's built-in Wi-Fi module is very poor (old, low-power,
-2.4 GHz only). If your access point is far away or behind thick walls, expect a
-weak and flaky link - the ESP32 sitting in the USB port right next to the head
-unit is usually the better connection of the two.
+Una peculiaridad operacional: el desbordamiento atascar el hilo hub del host después, así que
+hay **un solo disparo de exploit por arranque del NAC**. Si quieres disparar el exploit de nuevo
+debes ciclar la alimentación del NAC (con la tarjeta conectada): cada arranque da un disparo.
 
 ---
 
-## What becomes possible after rooting
+## Después de instalar: cómo acceder a tu NAC
 
-Beyond diagnostics, root unlocks well-known upgrades in the NAC community:
+Una vez terminada la instalacion puedes desde un computador conectado a la red de openmynac
+abrir 2 consolas de ejecucion de comandos SSH linux mismo tiempo:
 
-- **CarPlay and/or Android Auto full screen** on vehicles whose factory UI crops it :
-	- [Omelnyk55 work](https://github.com/Omelnyk55/nac_unchained) (including native Wireless Carplay / Android Auto)
-	- [Justin (DS Taiwan) work](https://github.com/afu1986/NAC-Carplay-AndroidAuto-fullscreen)
-	- [smeukinou work](https://github.com/smeukinou/AugmentedNacWave4)
-- **Entirely new HMI**:
+- **La interfaz web**: mantente conectado al Wi-Fi del ESP32 y abre
+  **http://192.168.4.1** - terminal en el navegador, root, nada que instalar o realiza.
+
+- Consola 1: **SSH real**: conecta tu PC al Wi-Fi del ESP32 también y ejecuta
+  `ssh root@<la IP que obtuvo el NAC>` (la página de estado de la tarjeta la muestra); o salta
+  el ESP32 completamente uniendo el NAC a **tu propio Wi-Fi** (tu hogar o
+  punto de acceso del router) desde la configuración de la unidad de cabecera - luego se sienta en tu
+  red local y cualquier cosa en esa red puede alcanzarlo.
+
+- Consola 2: La utilizaras para montar una carpeta en el Nac pero estos pasos se mencionan en el
+  repositorio de Nac Unchained, los cuales se usan para ejecutar los comandos de instalacion de las
+  aplicaciones.
+
+Una advertencia: el módulo Wi-Fi integrado del NAC es muy pobre (antiguo, bajo poder,
+solo 2.4 GHz). Si tu punto de acceso está lejos o detrás de paredes gruesas, espera un
+enlace débil e inestable - el ESP32 sentado en el puerto USB justo al lado de la unidad
+de cabecera suele ser la mejor conexión de las dos.
+
+---
+
+## Qué es posible después de obtener acceso root
+
+Más allá del diagnóstico, root desbloquea mejoras bien conocidas en la comunidad NAC:
+
+- **CarPlay y/o Android Auto pantalla completa** en vehículos cuya interfaz de fábrica lo recorta:
+	- [Trabajo de Omelnyk55](https://github.com/Omelnyk55/nac_unchained) (incluyendo CarPlay inalámbrico nativo / Android Auto)
+	- [Trabajo de Justin (DS Taiwan)](https://github.com/afu1986/NAC-Carplay-AndroidAuto-fullscreen)
+	- [Trabajo de smeukinou](https://github.com/smeukinou/AugmentedNacWave4)
+- **HMI completamente nuevo**:
 	- [RWL-Dittrich](https://github.com/RWL-Dittrich/nachmi)
-- **Custom carline**: the vehicle's own graphics, personalized. Not just the startup
-  animation but also the car shown in the menus, the reverse / rear-view camera
-  display and guidance lines, and so on.
+- **Línea de coche personalizada**: los propios gráficos del vehículo, personalizados. No solo la animación de inicio
+  sino también el coche mostrado en los menús, la pantalla de cámara de marcha atrás / vista trasera
+  y líneas de guía, y así sucesivamente.
 
-These are deliberately NOT covered by this project: they mean patching
-proprietary apps inside the NAC, and proprietary content stays out of scope here.
-For going further, it is worth checking [f-io/LIVI](https://github.com/f-io/LIVI),
-an open-source CarPlay / Android Auto head unit stack that replaces the factory
-infotainment software entirely instead of patching it.
+Estos deliberadamente NO están cubiertos por este proyecto: significan parches
+aplicados a aplicaciones propietarias dentro del NAC, y el contenido propietario se mantiene fuera del alcance aquí.
+Para ir más lejos, vale la pena verificar [f-io/LIVI](https://github.com/f-io/LIVI),
+una pila de unidad de cabecera CarPlay / Android Auto de código abierto que reemplaza
+completamente el software de infoentretenimiento de fábrica en su lugar de parchearlo.
 
 ---
 
-## Firmware updates, recovery & revert root
+## Actualizaciones de firmware, recuperación y reversión de root
 
-Community mods often target **one specific firmware build**, and a patch applied to the wrong
-one can leave the head unit misbehaving - there is no downgrade path, so check which update
-your NAC runs before installing anything.
+Los mods de la comunidad a menudo apuntan a **una compilación de firmware específica**, y un parche aplicado a la incorrecta
+puede dejar la unidad de cabecera comportándose mal - no hay camino de degradación, así que verifica qué actualización
+ejecuta tu NAC antes de instalar cualquier cosa.
 
 [**psa-nac-firmware-reverse-engineering**](https://github.com/ludwig-v/psa-nac-firmware-reverse-engineering)
-indexes every official PSA package (Wave 1-4, AIO, Chinese NAC / RCC): update ID, download
-link, signing-certificate validity and signature verdict. Pick a line marked ✅ - the head unit
-rejects a package whose certificate has expired.
+indexa cada paquete oficial de PSA (Wave 1-4, AIO, NAC chino / RCC): ID de actualización, enlace de descarga,
+validez del certificado de firma y veredicto de firma. Elige una línea marcada ✅ - la unidad de cabecera
+rechaza un paquete cuyo certificado ha expirado.
 
-**Revert root** is done with a firmware update: pick the official package matching your unit's
-hardware reference from that list, install it, and the NAC comes back stock.
+**Revertir root** se hace con una actualización de firmware: elige el paquete oficial que coincida con la
+referencia de hardware de tu unidad de esa lista, instálalo, y el NAC vuelve al stock.
 
-## ⚠️ Read this first (responsibility & security)
+## ⚠️ Lee esto primero (responsabilidad y seguridad)
 
-- **Your vehicle, your responsibility.** Unofficial hobbyist tool, not
-  affiliated with Stellantis, Peugeot, Citroën, or AUMOVIO (the new name of
-  Continental's automotive infotainment division). It reboots the NAC and **adds software** to it (it does not rewrite
-  Continental's applications); use it to **fix installation issues on your own
-  device**. No warranty of any kind, only source code and good intentions.
-- **Do not touch the bootloader or the kernel.** They are cryptographically
-  signed: flashing a modified one can leave you with a soft-bricked NAC that
-  refuses to boot. The rootfs is NOT signed, and that is precisely what this kit
-  modifies (ssh.service, configs, tools). Keep it that way.
-- **Aging NAND: limit writes.** Most NACs store their rootfs on plain NAND flash
-  that is already dying of old age in the fleet (only the newest "NAC Wave 4" moved
-  to eMMC for the rootfs and the maps). Flash wear is the main killer: run the
-  install once, keep logs off the flash where you can (mount overlays, redirect
-  noisy log files), and never use a rooted NAC as a data sink.
-- **Do not distribute proprietary binaries.** Everything shipped here is
-  open-source (kernel modules, OpenSSH, busybox) or written for this project.
-  What you find INSIDE the NAC belongs to its authors: keep firmware dumps,
-  apps and configs private, do not post them online.
-- **After install your NAC is an open Linux box.** It serves SSH on **:22 with
-  no password**. Anyone who can reach that network gets a root shell. You should
-  know how to manage and secure a Linux system: set a root password or switch to
-  key-only (`PermitRootLogin prohibit-password` + `ssh-copy-id`), keep the
-  firewall sensible, update OpenSSH now and then. If that scared you, make those
-  five minutes of learning part of the project.
+- **Tu vehículo, tu responsabilidad.** Herramienta de aficionado no oficial, no
+  afiliada con Stellantis, Peugeot, Citroën, o AUMOVIO (el nuevo nombre de
+  la división de infoentretenimiento automotriz de Continental). Reinicia el NAC y **añade software**
+  (no reescribe las aplicaciones de Continental); úsalo para **solucionar problemas de instalación en tu
+  propio dispositivo**. Sin garantía de ningún tipo, solo código fuente y buenas intenciones.
+- **No toques el bootloader o el kernel.** Están firmados criptográficamente:
+  flashear uno modificado puede dejarte con un NAC medio-bloqueado que se niega a iniciar. El rootfs
+  NO está firmado, y eso es precisamente lo que modifica este kit (ssh.service, configs, herramientas).
+  Mantenlo así.
+- **NAND envejecida: limita escrituras.** La mayoría de los NACs almacenan su rootfs en NAND flash simple
+  que ya se está muriendo de vejez en la flota (solo el más nuevo "NAC Wave 4" se movió
+  a eMMC para el rootfs y los mapas). El desgaste del flash es el principal asesino: ejecuta
+  la instalación una vez, mantén los registros fuera del flash donde puedas (monta superposiciones, redirige
+  archivos de registro ruidosos), y nunca uses un NAC rooteado como un sumidero de datos.
+- **No distribuyas binarios propietarios.** Todo lo enviado aquí es
+  código abierto (módulos de kernel, OpenSSH, busybox) o escrito para este proyecto.
+  Lo que encuentres DENTRO del NAC pertenece a sus autores: mantén los volcados de firmware,
+  las aplicaciones y las configuraciones privadas, no las publiques en línea.
+- **Después de instalar tu NAC es una caja Linux abierta.** Sirve SSH en **:22 sin
+  contraseña**. Cualquiera que pueda alcanzar esa red obtiene un shell root. Deberías
+  saber cómo administrar y asegurar un sistema Linux: establece una contraseña root o cambia a
+  solo clave (`PermitRootLogin prohibit-password` + `ssh-copy-id`), mantén el
+  firewall sensato, actualiza OpenSSH de vez en cuando. Si eso te asustó, haz esos
+  cinco minutos de aprendizaje parte del proyecto.
 
 ---
 
-## Build from source (optional)
+## Compilar desde fuente (opcional)
 
-ESP-IDF ≥ 5.x (`idf.py set-target esp32s3 && idf.py build`); components come
-from `main/idf_component.yml`. Run `python tools/patch_tusb.py` once after any
-managed_components update: it makes tinyusb's control callbacks weak so the
-gadget's own descriptors win. `sdkconfig.defaults` carries the essentials:
-16 MB flash, dual-OTA partition table, system-event task stack 4096.
+ESP-IDF ≥ 5.x (`idf.py set-target esp32s3 && idf.py build`); los componentes vienen
+de `main/idf_component.yml`. Ejecuta `python tools/patch_tusb.py` una vez después de cualquier
+actualización de managed_components: hace que los callbacks de control de tinyusb sean débiles para que
+los propios descriptores del gadget ganen. `sdkconfig.defaults` lleva los esenciales:
+16 MB de flash, tabla de particiones dual-OTA, pila de tarea system-event 4096.
 
-### Fleet preset builds
+### Compilaciones de preajustes de flota
 
-`prebuilt/` ships three app bins - the same firmware with different
-compile-time defaults for a fresh card (empty NVS). Once a card is configured
-the NVS wins and reflash does not clear it: erase the nvs partition to go back
-to the preset. All three serve 3_10_17 first (the safe first probe on every
-generation).
+`prebuilt/` envía tres app bins - el mismo firmware con diferentes
+valores predeterminados en tiempo de compilación para una tarjeta nueva (NVS vacía). Una vez que una tarjeta se configura
+el NVS gana y refashear no lo borra: borra la partición nvs para volver a
+el preajuste. Los tres sirven 3_10_17 primero (el primer sondeo seguro en cada
+generación).
 
-| bin | fw label | defaults to |
+| bin | etiqueta fw | por defecto para |
 |---|---|---|
-| `open-my-nac.bin` | `1.6.0` | Wave 2 + Wave 3/4 automatic: helpers `0x40037f64` / `0x8003e7c0` |
-| `open-my-nac-aio2.bin` | `1.6.0-aio2` | AIO Wave 2: helper4 `0x4003e7a0` |
+| `open-my-nac.bin` | `1.6.0` | Wave 2 + Wave 3/4 automático: helpers `0x40037f64` / `0x8003e7c0` |
+| `open-my-nac-aio2.bin` | `1.6.0-aio2` | AIO Wave 2: helper `0x4003e7a0` |
 | `open-my-nac-wave1.bin` | `1.6.0-w1` | Wave 1 ps-111011: int-IN/19, helper `0x40041114` |
 
-The fw label shows in the web UI. Rebuild one preset by setting `NAC_PRESET`
-(0..2) in the environment before `idf.py build`; `tools/build_presets.cmd`
-builds all three into `out\presets\`.
+La etiqueta fw se muestra en la interfaz web. Reconstruye un preajuste estableciendo `NAC_PRESET`
+(0..2) en el entorno antes de `idf.py build`; `tools/build_presets.cmd`
+construye los tres en `out\presets\`.
 
-## Troubleshooting quick hits
+## Golpes rápidos de solución de problemas
 
-| symptom | fix |
+| síntoma | solución |
 |---|---|
-| `python is not recognized` | reinstall Python, tick "Add python.exe to PATH" |
-| esptool stuck on "Connecting…" | download mode (Step 4), different cable/port |
-| board seems dead after flash | it stayed in ROM: re-flash with `--after watchdog_reset` |
-| no `OPEN-MY-NAC` network | give the board 10 s; check the USB port powers it |
-| install never starts | the NAC must join the AP first (Step 6.2), one shot per NAC boot: restart the car and replug |
-| terminal shows nothing | press ENTER once, the shell prompt waits for you |
-| head unit misbehaves after a mod | reinstall your official build: [Firmware updates, recovery & revert root](#firmware-updates-recovery--revert-root) |
+| `python is not recognized` | reinstala Python, marca "Add python.exe to PATH" |
+| esptool atascado en "Connecting…" | modo de descarga (Paso 4), cable/puerto diferente |
+| la placa parece muerta después del flash | se quedó en ROM: vuelve a flashear con `--after watchdog_reset` |
+| sin red `OPEN-MY-NAC` | da a la placa 10 s; comprueba que el puerto USB la alimenta |
+| la instalación nunca comienza | el NAC debe unirse al AP primero (Paso 6.2), un disparo por arranque del NAC: reinicia el coche y vuelve a conectar |
+| la terminal no muestra nada | presiona ENTER una vez, el prompt del shell te espera |
+| la unidad de cabecera se comporta mal después de un mod | reinstala tu compilación oficial: [Actualizaciones de firmware, recuperación y reversión de root](#actualizaciones-de-firmware-recuperación-y-reversión-de-root) |
 
-## Credits & license
+## Créditos y licencia
 
-- Original idea and first exploit write-up, targeting the 3.10.53-rt56 series:
+- Idea original y primera redacción de exploit, dirigida a la serie 3.10.53-rt56:
   **jcmfernandes**,
   [psa-nac-usbserial-overflow](https://github.com/jcmfernandes/psa-nac-usbserial-overflow).
-  This repo is the all-in-one ESP32-S3 + Wi-Fi follow-up of that work.
-- Entire project **assisted by AI**: code, debugging and docs.
-- License: **GPL-2.0-only**, see [LICENSE](LICENSE). Binaries in `prebuilt/` are
-  distributed under the same terms; nothing here claims any right over the NAC's
-  own firmware.
+  Este repo es el seguimiento todo en uno de ESP32-S3 + Wi-Fi de ese trabajo.
+- Proyecto completo **asistido por IA**: código, depuración y documentos.
+- Licencia: **GPL-2.0-only**, ver [LICENSE](LICENSE). Los binarios en `prebuilt/` se
+  distribuyen bajo los mismos términos; nada aquí reclama ningún derecho sobre el
+  propio firmware del NAC.
